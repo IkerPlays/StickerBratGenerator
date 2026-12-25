@@ -1,7 +1,7 @@
 /* Primero la red (así siempre ves la última versión); sin conexión, la copia guardada. */
-const CACHE = 'stickerbrat-v3';
+const CACHE = 'stickerbrat-v4';
 const FILES = [
-  './', 'index.html', 'css/styles.css', 'js/effects.js', 'js/animation.js', 'js/render.js', 'js/sound.js',
+  './', 'index.html', 'css/styles.css', 'js/effects.js', 'js/animation.js', 'js/voice.js', 'js/render.js', 'js/sound.js',
   'js/library.js', 'js/transcribe.js', 'js/whisper-worker.js', 'js/soundui.js', 'js/export.js', 'js/tutorial.js',
   'js/gallery.js', 'js/app.js', 'vendor/gifenc.js',
   'img/tutorial/1-escribe.png', 'img/tutorial/2-estilo.png', 'img/tutorial/3-animar.png', 'img/tutorial/4-sonido.png',

@@ -11,6 +11,7 @@ Generador de stickers de texto estilo "brat" para WhatsApp. HTML, CSS y JS sin d
 - Instalable como app (PWA) y funciona sin conexión
 - Stickers animados (11 movimientos) con exportación a GIF y a vídeo MP4
 - Sonido: grabar, subir un archivo, sonidos incluidos, Openverse o Freesound (con tu API key)
+- Texto sincronizado con la voz (tiempos de Whisper, por detección de voz o marcando a toques)
 - Voz a texto con Whisper en el propio navegador
 - Tutorial con imágenes
 

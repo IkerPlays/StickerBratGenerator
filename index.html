@@ -137,6 +137,7 @@
             <button type="button" id="btnRecord">🎙️ Grabar</button>
             <label class="button">📁 Mi archivo<input type="file" id="soundInput" accept="audio/*,video/*" class="sr-only"></label>
           </div>
+          <meter id="level" min="0" max="1" low="0.08" high="0.9" optimum="0.4" hidden></meter>
           <p class="status-line" id="soundNote" role="status"></p>
 
           <div class="clip" id="clip" hidden>
@@ -156,10 +157,15 @@
                 <option value="english">Inglés</option>
               </select>
             </div>
+            <label class="chip"><input type="checkbox" id="precise"> Más precisión (descarga unos 250 MB)</label>
             <div id="transcript" hidden>
               <textarea id="transcriptText" rows="2" aria-label="Texto reconocido"></textarea>
               <div class="row"><button type="button" id="btnUseText" class="primary">Ponerlo en el sticker</button></div>
             </div>
+            <h2>Texto al ritmo de la voz</h2>
+            <label class="chip"><input type="checkbox" data-key="sync"> Sincronizar palabras</label>
+            <div class="row"><button type="button" id="btnTap">👆 Marcar a toques</button></div>
+            <p class="hint">Si alguna palabra va mal, márcalas tú: suena el audio y tocas una vez por palabra.</p>
             <p class="hint" id="clipCredit"></p>
           </div>
 
@@ -232,6 +238,7 @@
 
   <script src="js/effects.js"></script>
   <script src="js/animation.js"></script>
+  <script src="js/voice.js"></script>
   <script src="js/render.js"></script>
   <script src="js/sound.js"></script>
   <script src="js/library.js"></script>

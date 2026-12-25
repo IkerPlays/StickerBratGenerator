@@ -8,7 +8,7 @@
     blur: 2, lowres: 1.6, pixel: 1, fry: 0,
     font: 'arial', align: 'justify', valign: 'middle', scale: 100, condense: 78, leading: 100, margin: 26,
     textCase: 'normal', oneWord: false, bold: false, mirror: false, stroke: 0, strokeColor: '#000000',
-    anim: 'none', duration: 3, speed: 2, intensity: 5,
+    anim: 'none', duration: 3, speed: 2, intensity: 5, sync: false,
   };
 
   // Lo que cambia un estilo; el texto y la maquetación se respetan.
@@ -81,6 +81,7 @@
   let dirty = false;
   let playing = false;
   let playStart = 0;
+  let playedFor = 0; // duración de la vuelta que está sonando
   let idleTimer = 0;
 
   function update() {
@@ -89,6 +90,8 @@
     clearTimeout(idleTimer);
     idleTimer = setTimeout(onIdle, 350);
     syncPlayButton();
+    // Si cambia la duración, el audio se reinicia para no desfasarse.
+    if (playing && Sound.get() && Exporter.seconds(state) !== playedFor) startPreview();
     if (!drawing) loop();
   }
 
@@ -99,8 +102,10 @@
       while (dirty || playing) {
         const now = await new Promise(requestAnimationFrame);
         dirty = false;
-        const time = playing ? (Math.max(0, now - playStart) / 1000 / Exporter.seconds(state)) % 1 : null;
-        await Renderer.render(state, items, canvas, time);
+        const total = Exporter.seconds(state);
+        const time = playing ? (Math.max(0, now - playStart) / 1000 / total) % 1 : null;
+        const shown = playing ? Exporter.shownAt(state, time * total) : null;
+        await Renderer.render(state, items, canvas, time, shown);
       }
     } finally {
       drawing = false;
@@ -126,7 +131,12 @@
   function startPreview() {
     playing = true;
     playStart = performance.now();
-    if (Sound.get()) Sound.play(true);
+    if (Sound.get()) {
+      playedFor = Exporter.seconds(state);
+      Sound.play(true, playedFor);
+      // El altavoz va con algo de retraso respecto al reloj.
+      playStart += (Sound.audio().outputLatency || 0) * 1000;
+    }
     syncPlayButton();
     if (!drawing) loop();
   }
@@ -254,6 +264,7 @@
       else state[key] = field.value;
       showValue(field);
       update();
+      if (key === 'sync' && state.sync) startPreview();
     });
   }
 
@@ -635,10 +646,15 @@
     else syncPlayButton();
   });
   SoundUI.init({
-    useText: (text) => {
-      setText(text);
-      setStatus('Texto puesto en el sticker.');
+    useText: (value) => {
+      state.sync = true;
+      setText(value);
+      syncFields();
+      startPreview();
+      setStatus('Texto puesto y sincronizado con la voz.');
     },
+    text: () => state.text,
+    beforeTap: () => { if (playing) stopPreview(); },
   });
   Exporter.init();
   Tutorial.init();

@@ -128,7 +128,7 @@ const Renderer = (() => {
     return best;
   }
 
-  function drawText(ctx, state, reveal) {
+  function drawText(ctx, state, reveal, shown) {
     const result = layout(ctx, state);
     if (!result) return;
     const { margin, align, valign } = state;
@@ -144,6 +144,7 @@ const Renderer = (() => {
     const total = result.lines.reduce((sum, l) => sum + l.words.length, 0);
     // Las dos últimas "casillas" dejan la frase completa un momento antes de repetir.
     let left = reveal >= 1 ? total : Math.min(total, Math.floor(reveal * (total + 2)) + 1);
+    if (shown !== null) left = shown; // sincronizado con la voz
 
     for (const line of result.lines) {
       const px = result.size * line.scale;
@@ -182,17 +183,17 @@ const Renderer = (() => {
   }
 
   /* El texto solo se vuelve a maquetar si cambia algo que le afecte. */
-  function updateTextLayer(state, reveal) {
+  function updateTextLayer(state, reveal, shown) {
     const key = JSON.stringify([state.text, state.textCase, state.font, state.bold, state.condense, state.leading,
       state.margin, state.scale, state.align, state.valign, state.oneWord, state.color, state.stroke,
-      state.strokeColor, state.mirror, reveal]);
+      state.strokeColor, state.mirror, reveal, shown]);
     if (key === textKey) return;
     textKey = key;
     const ctx = textCanvas.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, SIZE, SIZE);
     if (state.mirror) ctx.setTransform(-1, 0, 0, 1, SIZE, 0);
-    drawText(ctx, state, reveal);
+    drawText(ctx, state, reveal, shown);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
@@ -240,7 +241,7 @@ const Renderer = (() => {
     return moved;
   }
 
-  async function draw(state, items, target, time) {
+  async function draw(state, items, target, time, shown) {
     const f = time === null || state.anim === 'none' ? null
       : Animation.frame(state.anim, time, state.speed, state.intensity);
     let reveal = 1;
@@ -248,7 +249,7 @@ const Renderer = (() => {
       // Se cuantiza para no volver a maquetar en cada fotograma.
       reveal = state.anim === 'words' ? Math.floor(f.reveal * 60) / 60 : 1;
     }
-    updateTextLayer(state, reveal);
+    updateTextLayer(state, reveal, shown);
     const cctx = content.getContext('2d');
     cctx.clearRect(0, 0, SIZE, SIZE);
     cctx.drawImage(textCanvas, 0, 0);
@@ -275,9 +276,10 @@ const Renderer = (() => {
   }
 
   /* Dibuja en target. time = null para el sticker quieto, o 0..1 dentro de la animación.
+     shown = cuántas palabras se ven (null = las que toquen).
      Los render van en cola porque comparten lienzos. */
-  function render(state, items, target, time = null) {
-    const job = queue.then(() => draw(state, items, target, time));
+  function render(state, items, target, time = null, shown = null) {
+    const job = queue.then(() => draw(state, items, target, time, shown));
     queue = job.catch(() => {});
     return job;
   }

@@ -2,18 +2,22 @@
 import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 
 let loading = null;
+let loaded = null;
 
-function load() {
-  if (!loading) {
+/* Los modelos "_timestamped" dan el momento de cada palabra. */
+function load(precise) {
+  const model = `onnx-community/whisper-${precise ? 'small' : 'base'}_timestamped`;
+  if (!loading || loaded !== model) {
+    loaded = model;
     const files = {};
-    loading = pipeline('automatic-speech-recognition', 'onnx-community/whisper-base', {
+    loading = pipeline('automatic-speech-recognition', model, {
       dtype: 'q8',
       device: 'wasm',
       progress_callback: (p) => {
         if (p.status !== 'progress') return;
         files[p.file] = [p.loaded, p.total];
-        const [loaded, total] = Object.values(files).reduce((a, [l, t]) => [a[0] + l, a[1] + t], [0, 0]);
-        self.postMessage({ type: 'progress', loaded, total });
+        const [done, total] = Object.values(files).reduce((a, [l, t]) => [a[0] + l, a[1] + t], [0, 0]);
+        self.postMessage({ type: 'progress', loaded: done, total });
       },
     }).catch((error) => {
       loading = null;
@@ -25,12 +29,13 @@ function load() {
 
 self.onmessage = async ({ data }) => {
   try {
-    const transcriber = await load();
+    const transcriber = await load(data.precise);
     self.postMessage({ type: 'working' });
     const result = await transcriber(data.samples, {
-      language: data.language, task: 'transcribe', chunk_length_s: 30,
+      language: data.language, task: 'transcribe', return_timestamps: 'word',
     });
-    self.postMessage({ type: 'done', text: result.text });
+    const words = (result.chunks || []).map((c) => ({ text: c.text, start: c.timestamp[0] }));
+    self.postMessage({ type: 'done', words });
   } catch (error) {
     self.postMessage({ type: 'error', message: String(error && error.message ? error.message : error) });
   }

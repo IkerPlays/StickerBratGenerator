@@ -16,9 +16,24 @@ const Sound = (() => {
   const onChange = (fn) => listeners.push(fn);
   const emit = () => listeners.forEach((fn) => fn(clip));
 
-  function set(buffer, name, credit = '') {
+  function set(buffer, name, credit = '', autoTrim = false) {
     stop();
-    clip = { buffer, name, credit, start: 0, length: Math.min(MAX, buffer.duration) };
+    let start = 0;
+    let end = buffer.duration;
+    // Se quitan solos los silencios del principio y del final.
+    const voiced = autoTrim ? Voice.segments(buffer.getChannelData(0), buffer.sampleRate) : [];
+    if (voiced.length) {
+      start = Math.max(0, voiced[0].start - 0.1);
+      end = Math.min(end, voiced[voiced.length - 1].end + 0.2);
+    }
+    // marks: segundos del audio en los que empieza cada palabra.
+    clip = { buffer, name, credit, start, length: Math.min(MAX, end - start), marks: null };
+    emit();
+  }
+
+  function mark(marks) {
+    if (!clip) return;
+    clip.marks = marks;
     emit();
   }
 
@@ -40,31 +55,33 @@ const Sound = (() => {
   async function load(data, name, credit) {
     const bytes = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
     const buffer = await audio().decodeAudioData(bytes);
-    set(buffer, name, credit);
+    set(buffer, name, credit, true);
   }
 
-  /* El recorte elegido, como AudioBuffer nuevo. */
-  function trimmed() {
+  /* El recorte elegido, como AudioBuffer nuevo. total añade silencio al final. */
+  function trimmed(total = 0) {
     const { buffer, start, length } = clip;
     const rate = buffer.sampleRate;
     const from = Math.floor(start * rate);
     const frames = Math.max(1, Math.floor(length * rate));
-    const out = audio().createBuffer(buffer.numberOfChannels, frames, rate);
+    const size = Math.max(frames, Math.floor(total * rate));
+    const out = audio().createBuffer(buffer.numberOfChannels, size, rate);
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
       out.copyToChannel(buffer.getChannelData(ch).slice(from, from + frames), ch);
     }
     return out;
   }
 
-  function play(loop = false) {
+  function play(loop = false, total = 0) {
     stop();
-    if (!clip) return;
+    if (!clip) return null;
     const ctx = audio();
     source = ctx.createBufferSource();
-    source.buffer = trimmed();
+    source.buffer = trimmed(total);
     source.loop = loop;
     source.connect(ctx.destination);
     source.start();
+    return source;
   }
 
   function stop() {
@@ -77,15 +94,33 @@ const Sound = (() => {
 
   let recorder = null;
 
-  async function record(onStop) {
+  async function record(onStop, onLevel) {
     if (!navigator.mediaDevices || !window.MediaRecorder) throw new Error('Este navegador no puede grabar.');
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
     const chunks = [];
     recorder = new MediaRecorder(stream);
     const limit = setTimeout(stopRecording, 30000);
+    // Medidor para ver si el micrófono te está oyendo.
+    const ctx = audio();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    const input = ctx.createMediaStreamSource(stream);
+    input.connect(analyser);
+    const wave = new Uint8Array(analyser.fftSize);
+    const meter = setInterval(() => {
+      analyser.getByteTimeDomainData(wave);
+      let peak = 0;
+      for (const v of wave) peak = Math.max(peak, Math.abs(v - 128));
+      onLevel(peak / 128);
+    }, 60);
+
     recorder.ondataavailable = (e) => chunks.push(e.data);
     recorder.onstop = async () => {
       clearTimeout(limit);
+      clearInterval(meter);
+      input.disconnect();
       stream.getTracks().forEach((t) => t.stop());
       const type = recorder.mimeType;
       recorder = null;
@@ -131,6 +166,6 @@ const Sound = (() => {
     set(buffer, name);
   }
 
-  return { MAX, audio, get, set, remove, trim, load, trimmed, play, stop, record, stopRecording, isRecording,
+  return { MAX, audio, get, set, mark, remove, trim, load, trimmed, play, stop, record, stopRecording, isRecording,
     synth, SYNTHS: Object.keys(SYNTHS), onChange };
 })();

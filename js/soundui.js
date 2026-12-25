@@ -4,6 +4,9 @@ const SoundUI = (() => {
   const KEY = 'stickerbrat.freesound';
   const preview = new Audio();
   let useText = () => {};
+  let text = () => '';
+  let taps = null; // marcando a toques
+  let tapSource = null;
 
   const note = (message) => { $('soundNote').textContent = message; };
 
@@ -110,6 +113,7 @@ const SoundUI = (() => {
 
   function init(options) {
     useText = options.useText;
+    text = options.text;
 
     $('btnRecord').addEventListener('click', async () => {
       if (Sound.isRecording()) {
@@ -117,9 +121,16 @@ const SoundUI = (() => {
         return;
       }
       try {
+        let loudest = 0;
         await Sound.record((error) => {
           $('btnRecord').textContent = '🎙️ Grabar';
-          note(error ? 'No se ha podido leer la grabación.' : 'Grabación añadida.');
+          $('level').hidden = true;
+          if (error) note('No se ha podido leer la grabación.');
+          else note(loudest < 0.08 ? 'Se te oye muy bajo: acerca el móvil y repite.' : 'Grabación añadida.');
+        }, (level) => {
+          loudest = Math.max(loudest, level);
+          $('level').hidden = false;
+          $('level').value = level;
         });
         $('btnRecord').textContent = '⏹ Parar';
         note('Grabando… (máximo 30 s)');
@@ -164,12 +175,17 @@ const SoundUI = (() => {
       const button = $('btnTranscribe');
       button.disabled = true;
       try {
-        const text = await Transcribe.run(Sound.trimmed(), $('language').value, note);
-        if (!text) {
+        const clip = Sound.get();
+        const from = clip.start;
+        const result = await Transcribe.run(Sound.trimmed(), $('language').value, $('precise').checked, note);
+        if (Sound.get() !== clip) return; // se cambió de sonido mientras tanto
+        if (!result.text) {
           note('No he entendido ninguna palabra en ese sonido.');
           return;
         }
-        $('transcriptText').value = text;
+        const voiced = Voice.segments(clip.buffer.getChannelData(0), clip.buffer.sampleRate);
+        Sound.mark(Voice.snap(result.words.map((w) => from + w.start), voiced));
+        $('transcriptText').value = result.text;
         $('transcript').hidden = false;
         note('Revisa el texto y pulsa "Ponerlo en el sticker".');
       } catch (error) {
@@ -179,6 +195,39 @@ const SoundUI = (() => {
       }
     });
     $('btnUseText').addEventListener('click', () => useText($('transcriptText').value));
+
+    /* Marcar a toques: un toque por palabra mientras suena. */
+    const finishTaps = () => {
+      if (!taps) return;
+      const marks = taps;
+      taps = null;
+      tapSource.onended = null;
+      Sound.stop();
+      $('btnTap').textContent = '👆 Marcar a toques';
+      if (!marks.length) return note('No has marcado ninguna palabra.');
+      Sound.mark(marks);
+      note('Palabras marcadas.');
+      useText(text());
+    };
+    $('btnTap').addEventListener('click', () => {
+      const words = text().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+      if (!taps) {
+        if (!words.length) return note('Escribe primero el texto del sticker.');
+        options.beforeTap();
+        taps = [];
+        const clip = Sound.get();
+        tapSource = Sound.play();
+        tapSource.began = Sound.audio().currentTime;
+        tapSource.onended = finishTaps;
+        $('btnTap').textContent = `👆 Toca: ${words[0]}`;
+        note('Toca el botón justo cuando oigas cada palabra.');
+        return;
+      }
+      const clip = Sound.get();
+      taps.push(clip.start + Sound.audio().currentTime - tapSource.began);
+      if (taps.length >= words.length) finishTaps();
+      else $('btnTap').textContent = `👆 Toca: ${words[taps.length]}`;
+    });
 
     $('provider').addEventListener('change', () => {
       $('keyRow').hidden = $('provider').value !== 'freesound';

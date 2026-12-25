@@ -17,11 +17,27 @@ const Exporter = (() => {
     return `sticker-${slug || 'brat'}.${ext}`;
   };
 
-  /* Duración de una vuelta: la del sonido si lo hay. */
+  const synced = (state) => !!(state.sync && Sound.get());
+  const moving = (state) => state.anim !== 'none' || synced(state);
+
+  /* Duración de una vuelta: la del sonido si lo hay (con un respiro al final para leer). */
   const seconds = (state) => {
     const clip = Sound.get();
-    return clip ? Math.max(1, clip.length) : state.duration;
+    if (!clip) return state.duration;
+    return Math.max(1, synced(state) ? Math.min(Sound.MAX, clip.length + 0.6) : clip.length);
   };
+
+  /* Cuántas palabras se ven en el segundo t; null si no va sincronizado. */
+  let cache = { key: '', times: [] };
+  function shownAt(state, t) {
+    if (!synced(state)) return null;
+    const clip = Sound.get();
+    const key = JSON.stringify([state.text, clip.start, clip.length, clip.marks]);
+    if (cache.key !== key || cache.buffer !== clip.buffer) {
+      cache = { key, buffer: clip.buffer, times: Voice.times(state.text, clip) };
+    }
+    return cache.times.filter((at) => at <= t + 0.02).length;
+  }
 
   async function still(type) {
     const canvas = Effects.makeCanvas(Renderer.SIZE);
@@ -40,7 +56,7 @@ const Exporter = (() => {
     const canvas = Effects.makeCanvas(Renderer.SIZE);
     const count = Math.round(total * fps);
     for (let i = 0; i < count; i++) {
-      await Renderer.render(job.state, job.items, canvas, i / count);
+      await Renderer.render(job.state, job.items, canvas, i / count, shownAt(job.state, (i / count) * total));
       await onFrame(canvas, i, count);
       note(`Preparando fotogramas… ${i + 1}/${count}`);
       if (i % 3 === 0) await nextTick();
@@ -95,7 +111,7 @@ const Exporter = (() => {
     const ac = clip ? Sound.audio() : null; // dentro del toque del usuario
     const total = seconds(job.state);
     const images = [];
-    await frames(total, job.state.anim === 'none' ? 1 : 24, async (frame) => {
+    await frames(total, moving(job.state) ? 24 : 1, async (frame) => {
       images.push(await createImageBitmap(frame));
     });
 
@@ -113,7 +129,7 @@ const Exporter = (() => {
     if (clip) {
       const destination = ac.createMediaStreamDestination();
       source = ac.createBufferSource();
-      source.buffer = Sound.trimmed();
+      source.buffer = Sound.trimmed(total);
       source.connect(destination);
       stream.addTrack(destination.stream.getAudioTracks()[0]);
     }
@@ -197,12 +213,12 @@ const Exporter = (() => {
   function open(next) {
     job = next;
     clearResult();
-    const moving = job.state.anim !== 'none';
+    const animated = moving(job.state);
     const sound = !!Sound.get();
-    $('formats').querySelector('[data-format=gif]').hidden = !moving;
-    $('formats').querySelector('[data-format=video]').hidden = !moving && !sound;
+    $('formats').querySelector('[data-format=gif]').hidden = !animated;
+    $('formats').querySelector('[data-format=video]').hidden = !animated && !sound;
     note(sound ? 'Para que lleve sonido elige Vídeo (el GIF y las imágenes son mudos).'
-      : moving ? 'Elige GIF para un sticker animado.' : 'Elige un formato. Para GIF, pon una animación en "Animar".');
+      : animated ? 'Elige GIF para un sticker animado.' : 'Elige un formato. Para GIF, pon una animación en "Animar".');
     $('exportDialog').showModal();
   }
 
@@ -242,5 +258,5 @@ const Exporter = (() => {
     $('exportDialog').addEventListener('close', clearResult);
   }
 
-  return { init, open, seconds };
+  return { init, open, seconds, shownAt };
 })();

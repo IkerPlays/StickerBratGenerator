@@ -238,3 +238,8 @@ dialog h2 { margin: 8px 0; }
 }
 #stepImage { display: block; width: 100%; height: 44dvh; object-fit: contain; background: #000; border-radius: 10px; }
 #stepText { margin: 0 0 12px; min-height: 5.6em; }
+
+#level {
+  width: 100%;
+  height: 14px;
+}
