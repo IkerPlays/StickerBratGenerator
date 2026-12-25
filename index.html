@@ -2,22 +2,26 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#8ace00">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#111111">
   <title>StickerBrat — Stickers de texto para WhatsApp</title>
   <meta name="description" content="Crea stickers de texto borroso y pixelado para WhatsApp, con emojis e imágenes.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%238ace00'/><text x='16' y='23' font-size='18' text-anchor='middle' font-family='Arial'>br</text></svg>">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Arimo:wght@400;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Arimo:wght@400;700&family=Caveat:wght@400;700&family=Comic+Neue:wght@400;700&family=Courier+Prime:wght@400;700&family=Tinos:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <header>
-    <h1>sticker brat</h1>
-  </header>
+  <div class="app" id="app">
+    <header>
+      <button type="button" class="icon" id="btnUndo" aria-label="Deshacer" title="Deshacer" disabled>↶</button>
+      <h1>sticker brat</h1>
+      <button type="button" class="icon" id="btnRedo" aria-label="Rehacer" title="Rehacer" disabled>↷</button>
+    </header>
 
-  <main>
     <section class="preview">
       <div class="stage" id="stage">
         <canvas id="canvas" width="512" height="512" aria-label="Vista previa del sticker"></canvas>
@@ -25,114 +29,120 @@
       </div>
       <div class="actions">
         <button type="button" class="primary" id="btnShare">Compartir</button>
-        <button type="button" class="primary" id="btnWebp">Descargar WebP</button>
+        <button type="button" class="primary" id="btnWebp">WebP</button>
         <button type="button" id="btnPng">PNG</button>
         <button type="button" id="btnCopy">Copiar</button>
+        <button type="button" id="btnSave" aria-label="Guardar en mis stickers" title="Guardar en mis stickers">⭐</button>
       </div>
       <p class="status" id="status" role="status"></p>
     </section>
 
-    <section class="controls">
-      <div class="card">
-        <label for="text">Texto</label>
-        <textarea id="text" rows="4" placeholder="escribe aquí...">pasame la tarea 🥰</textarea>
-        <div class="row">
-          <button type="button" id="btnEmojiText" aria-expanded="false">😀 Emoji en el texto</button>
-          <button type="button" id="btnEmojiFree" aria-expanded="false">✨ Emoji suelto</button>
-          <label class="button" for="imageInput">🖼️ Imagen</label>
-          <input type="file" id="imageInput" accept="image/*" class="sr-only">
+    <section class="editor">
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="texto" aria-selected="true">Texto</button>
+        <button type="button" role="tab" data-tab="emojis" aria-selected="false">Emojis</button>
+        <button type="button" role="tab" data-tab="estilo" aria-selected="false">Estilo</button>
+        <button type="button" role="tab" data-tab="letra" aria-selected="false">Letra</button>
+        <button type="button" role="tab" data-tab="mios" aria-selected="false">Míos</button>
+      </nav>
+
+      <div class="item-bar" id="itemBar" hidden>
+        <label>Tamaño <input type="range" id="itemSize" min="30" max="600"></label>
+        <label>Giro <input type="range" id="itemRot" min="-180" max="180"></label>
+        <button type="button" id="btnFront" aria-label="Traer al frente" title="Traer al frente">⬆</button>
+        <button type="button" id="btnDuplicate" aria-label="Duplicar" title="Duplicar">⧉</button>
+        <button type="button" id="btnDelete" class="danger" aria-label="Quitar" title="Quitar">✕</button>
+      </div>
+
+      <div class="panels">
+        <div class="panel" data-panel="texto">
+          <textarea id="text" rows="3" placeholder="escribe aquí..." aria-label="Texto del sticker"
+                    autocapitalize="none" autocomplete="off" enterkeyhint="enter"></textarea>
+          <div class="row">
+            <button type="button" id="btnClear">Borrar</button>
+            <button type="button" id="btnPaste">Pegar</button>
+            <label class="chip"><input type="checkbox" data-key="oneWord"> Una palabra por línea</label>
+          </div>
+          <div class="segmented" data-segment="align" aria-label="Alineación">
+            <button type="button" data-value="justify">Justificado</button>
+            <button type="button" data-value="left">Izq.</button>
+            <button type="button" data-value="center">Centro</button>
+            <button type="button" data-value="right">Der.</button>
+          </div>
+          <div class="segmented" data-segment="textCase" aria-label="Mayúsculas">
+            <button type="button" data-value="normal">Como escribo</button>
+            <button type="button" data-value="lower">minúsculas</button>
+            <button type="button" data-value="upper">MAYÚS</button>
+          </div>
+          <p class="hint">Consejo: toca el sticker para escribir.</p>
         </div>
-        <div class="emoji-panel" id="emojiPanel" hidden>
+
+        <div class="panel" data-panel="emojis" hidden>
+          <div class="segmented" id="emojiMode">
+            <button type="button" data-value="text" aria-pressed="true">En el texto</button>
+            <button type="button" data-value="free" aria-pressed="false">Suelto</button>
+          </div>
+          <div class="row">
+            <label class="button">🖼️ Añadir imagen<input type="file" id="imageInput" accept="image/*" class="sr-only"></label>
+          </div>
           <div class="emoji-tabs" id="emojiTabs"></div>
           <div class="emoji-grid" id="emojiGrid"></div>
         </div>
-      </div>
 
-      <div class="card" id="itemCard" hidden>
-        <h2>Elemento seleccionado</h2>
-        <p class="hint">Arrástralo sobre el sticker para moverlo.</p>
-        <label>Tamaño <input type="range" id="itemSize" min="30" max="600" value="130"></label>
-        <label>Giro <input type="range" id="itemRot" min="-180" max="180" value="0"></label>
-        <div class="row">
-          <button type="button" id="btnFront">Traer al frente</button>
-          <button type="button" id="btnDelete" class="danger">Quitar</button>
+        <div class="panel" data-panel="estilo" hidden>
+          <div class="presets" id="presets"></div>
+          <div class="row">
+            <label class="color">Fondo <input type="color" data-key="bg"></label>
+            <label class="color">Texto <input type="color" data-key="color"></label>
+            <label class="chip"><input type="checkbox" data-key="transparent"> Transparente</label>
+          </div>
+          <label>Desenfoque <output></output><input type="range" data-key="blur" min="0" max="20" step="0.5"></label>
+          <label>Baja resolución <output></output><input type="range" data-key="lowres" min="1" max="10" step="0.1"></label>
+          <label>Pixelado <output></output><input type="range" data-key="pixel" min="1" max="20" step="1"></label>
+          <label>Calidad frita (JPEG) <output></output><input type="range" data-key="fry" min="0" max="10" step="1"></label>
+          <label>Borde de sticker <output></output><input type="range" data-key="outline" min="0" max="20" step="1"></label>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>Estilo</h2>
-        <div class="row presets">
-          <button type="button" data-preset="clasico">Clásico</button>
-          <button type="button" data-preset="brat">Verde brat</button>
-          <button type="button" data-preset="negro">Negro</button>
-          <button type="button" data-preset="pixel">Pixelado</button>
-          <button type="button" data-preset="frito">Frito</button>
-          <button type="button" data-preset="transparente">Transparente</button>
+        <div class="panel" data-panel="letra" hidden>
+          <div class="fonts" id="fonts"></div>
+          <div class="row">
+            <label class="chip"><input type="checkbox" data-key="bold"> Negrita</label>
+            <label class="chip"><input type="checkbox" data-key="mirror"> Espejo</label>
+            <label class="color">Contorno <input type="color" data-key="strokeColor"></label>
+          </div>
+          <label>Grosor del contorno <output></output><input type="range" data-key="stroke" min="0" max="12" step="1"></label>
+          <label>Tamaño <output></output><input type="range" data-key="scale" min="30" max="100" step="1"></label>
+          <label>Anchura <output></output><input type="range" data-key="condense" min="50" max="130" step="1"></label>
+          <label>Interlineado <output></output><input type="range" data-key="leading" min="80" max="160" step="1"></label>
+          <label>Margen <output></output><input type="range" data-key="margin" min="0" max="90" step="1"></label>
+          <div class="segmented" data-segment="valign" aria-label="Posición vertical">
+            <button type="button" data-value="top">Arriba</button>
+            <button type="button" data-value="middle">Centro</button>
+            <button type="button" data-value="bottom">Abajo</button>
+          </div>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>Efectos</h2>
-        <label>Desenfoque <output></output><input type="range" data-key="blur" min="0" max="20" step="0.5"></label>
-        <label>Baja resolución <output></output><input type="range" data-key="lowres" min="1" max="10" step="0.1"></label>
-        <label>Pixelado <output></output><input type="range" data-key="pixel" min="1" max="20" step="1"></label>
-        <label>Calidad frita (JPEG) <output></output><input type="range" data-key="fry" min="0" max="10" step="1"></label>
-      </div>
-
-      <div class="card">
-        <h2>Colores</h2>
-        <div class="row">
-          <label class="color">Fondo <input type="color" data-key="bg"></label>
-          <label class="color">Texto <input type="color" data-key="color"></label>
-          <label class="check"><input type="checkbox" data-key="transparent"> Fondo transparente</label>
+        <div class="panel" data-panel="mios" hidden>
+          <div class="gallery" id="gallery"></div>
+          <p class="hint" id="galleryEmpty">Pulsa ⭐ para guardar aquí tus stickers.</p>
+          <h2>Cómo meterlo en WhatsApp</h2>
+          <ol>
+            <li>Descarga el sticker (WebP o PNG).</li>
+            <li>En un chat, abre los stickers y toca <b>Crear</b>.</li>
+            <li>Elige la imagen en tu galería y envíala.</li>
+          </ol>
+          <div class="row">
+            <button type="button" id="btnReset">Empezar de cero</button>
+          </div>
+          <footer>© <span id="year"></span> Iker's Studio</footer>
         </div>
-        <label>Borde de sticker <output></output><input type="range" data-key="outline" min="0" max="20" step="1"></label>
-      </div>
-
-      <div class="card">
-        <h2>Letra</h2>
-        <label>Alineación
-          <select data-key="align">
-            <option value="justify">Justificado (brat)</option>
-            <option value="center">Centrado</option>
-            <option value="left">Izquierda</option>
-            <option value="right">Derecha</option>
-          </select>
-        </label>
-        <label>Posición vertical
-          <select data-key="valign">
-            <option value="top">Arriba</option>
-            <option value="middle">Centro</option>
-            <option value="bottom">Abajo</option>
-          </select>
-        </label>
-        <label>Tamaño <output></output><input type="range" data-key="scale" min="30" max="100" step="1"></label>
-        <label>Anchura de letra <output></output><input type="range" data-key="condense" min="50" max="130" step="1"></label>
-        <label>Interlineado <output></output><input type="range" data-key="leading" min="80" max="160" step="1"></label>
-        <label>Margen <output></output><input type="range" data-key="margin" min="0" max="90" step="1"></label>
-        <div class="row">
-          <label class="check"><input type="checkbox" data-key="lowercase"> Todo en minúsculas</label>
-          <label class="check"><input type="checkbox" data-key="bold"> Negrita</label>
-          <label class="check"><input type="checkbox" data-key="mirror"> Espejo</label>
-        </div>
-      </div>
-
-      <div class="card help">
-        <h2>Cómo meterlo en WhatsApp</h2>
-        <ol>
-          <li>Descarga el sticker (o la imagen PNG).</li>
-          <li>En un chat, abre los stickers y toca <b>Crear</b>.</li>
-          <li>Elige la imagen en tu galería y envíala. Se queda guardada en tus stickers.</li>
-        </ol>
-        <button type="button" id="btnReset">Restablecer todo</button>
       </div>
     </section>
-  </main>
-
-  <footer>© <span id="year"></span> Iker's Studio</footer>
+  </div>
 
   <script src="js/effects.js"></script>
   <script src="js/render.js"></script>
+  <script src="js/gallery.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

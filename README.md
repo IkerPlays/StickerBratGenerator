@@ -7,6 +7,8 @@ Generador de stickers de texto estilo "brat" para WhatsApp. HTML, CSS y JS sin d
 - Desenfoque, baja resolución, pixelado y calidad "frita"
 - Colores, fondo transparente y borde de sticker
 - Exporta 512×512 en WebP (menos de 100 KB) o PNG
+- Deshacer/rehacer, varias fuentes y "Mis stickers" guardados en el navegador
+- Instalable como app (PWA) y funciona sin conexión
 
 ## Probar en local
 

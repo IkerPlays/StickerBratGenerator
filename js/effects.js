@@ -1,72 +1,125 @@
-/* Efectos sobre el canvas. No usan ctx.filter porque Safari/iOS no lo soporta. */
+/* Efectos sobre el canvas. Reutilizan lienzos para no crear basura en cada fotograma. */
 const Effects = (() => {
-  function makeCanvas(w, h) {
+  function makeCanvas(size) {
     const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
+    c.width = c.height = size;
     return c;
   }
 
-  /* Media móvil en una dirección (RGBA premultiplicado, bordes repetidos). */
+  const pool = new Map();
+
+  /* Lienzo auxiliar reutilizable, siempre limpio. */
+  function scratch(name, size) {
+    let c = pool.get(name);
+    if (!c) {
+      c = makeCanvas(size);
+      pool.set(name, c);
+    }
+    const ctx = c.getContext('2d');
+    if (c.width !== size) c.width = c.height = size;
+    else {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.filter = 'none';
+      ctx.clearRect(0, 0, size, size);
+    }
+    return c;
+  }
+
+  /* Chrome, Edge y Firefox desenfocan con la GPU; Safari todavía no. */
+  const nativeBlur = (() => {
+    const ctx = makeCanvas(1).getContext('2d');
+    if (!('filter' in ctx)) return false;
+    ctx.filter = 'blur(1px)';
+    return ctx.filter === 'blur(1px)';
+  })();
+
+  let bufferA = null;
+  let bufferB = null;
+
+  /* Media móvil en una dirección (RGBA, bordes repetidos). */
   function boxPass(src, dst, size, radius, horizontal) {
-    const div = radius * 2 + 1;
+    const inv = 1 / (radius * 2 + 1);
     const step = horizontal ? 4 : size * 4;
     const lineStep = horizontal ? size * 4 : 4;
+    const last = size - 1;
     for (let line = 0; line < size; line++) {
-      const start = line * lineStep;
       for (let ch = 0; ch < 4; ch++) {
-        const base = start + ch;
-        let sum = 0;
-        for (let i = -radius; i <= radius; i++) {
-          sum += src[base + Math.min(size - 1, Math.max(0, i)) * step];
-        }
+        const base = line * lineStep + ch;
+        let sum = src[base] * radius;
+        for (let i = 0; i <= radius; i++) sum += src[base + Math.min(last, i) * step];
         for (let i = 0; i < size; i++) {
-          dst[base + i * step] = sum / div;
-          sum += src[base + Math.min(size - 1, i + radius + 1) * step]
-               - src[base + Math.max(0, i - radius) * step];
+          dst[base + i * step] = sum * inv;
+          const add = i + radius + 1;
+          const sub = i - radius;
+          sum += src[base + (add > last ? last : add) * step] - src[base + (sub < 0 ? 0 : sub) * step];
         }
       }
     }
   }
 
-  /* Tres pasadas de caja ≈ desenfoque gaussiano. El canvas debe ser cuadrado. */
-  function blur(canvas, amount) {
-    const radius = Math.round(amount);
-    const extra = amount > 0 && radius === 0 ? 1 : radius;
-    if (!extra) return;
+  /* Desenfoque por software: tres pasadas de caja sobre color premultiplicado. */
+  function softwareBlur(canvas, radius) {
     const size = canvas.width;
     const ctx = canvas.getContext('2d');
     const image = ctx.getImageData(0, 0, size, size);
     const px = image.data;
-    const a = new Float32Array(px.length);
-    const b = new Float32Array(px.length);
-
+    if (!bufferA || bufferA.length !== px.length) {
+      bufferA = new Uint8ClampedArray(px.length);
+      bufferB = new Uint8ClampedArray(px.length);
+    }
+    const a = bufferA;
     for (let i = 0; i < px.length; i += 4) {
-      const alpha = px[i + 3] / 255;
-      a[i] = px[i] * alpha;
-      a[i + 1] = px[i + 1] * alpha;
-      a[i + 2] = px[i + 2] * alpha;
-      a[i + 3] = px[i + 3];
+      const alpha = px[i + 3];
+      if (alpha === 255) {
+        a[i] = px[i];
+        a[i + 1] = px[i + 1];
+        a[i + 2] = px[i + 2];
+      } else {
+        a[i] = (px[i] * alpha) / 255;
+        a[i + 1] = (px[i + 1] * alpha) / 255;
+        a[i + 2] = (px[i + 2] * alpha) / 255;
+      }
+      a[i + 3] = alpha;
     }
     for (let n = 0; n < 3; n++) {
-      boxPass(a, b, size, extra, true);
-      boxPass(b, a, size, extra, false);
+      boxPass(a, bufferB, size, radius, true);
+      boxPass(bufferB, a, size, radius, false);
     }
     for (let i = 0; i < px.length; i += 4) {
-      const alpha = a[i + 3] / 255;
-      px[i] = alpha ? a[i] / alpha : 0;
-      px[i + 1] = alpha ? a[i + 1] / alpha : 0;
-      px[i + 2] = alpha ? a[i + 2] / alpha : 0;
-      px[i + 3] = a[i + 3];
+      const alpha = a[i + 3];
+      const k = alpha === 255 || !alpha ? 1 : 255 / alpha;
+      px[i] = a[i] * k;
+      px[i + 1] = a[i + 1] * k;
+      px[i + 2] = a[i + 2] * k;
+      px[i + 3] = alpha;
     }
     ctx.putImageData(image, 0, 0);
+  }
+
+  function blur(canvas, amount, opaque) {
+    if (amount <= 0) return;
+    if (!nativeBlur) {
+      softwareBlur(canvas, Math.max(1, Math.round(amount)));
+      return;
+    }
+    const size = canvas.width;
+    const copy = scratch('blur', size);
+    copy.getContext('2d').drawImage(canvas, 0, 0);
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    // Con fondo opaco se deja debajo el original para que los bordes no se transparenten.
+    if (!opaque) ctx.clearRect(0, 0, size, size);
+    ctx.filter = `blur(${Math.sqrt(amount * (amount + 1))}px)`;
+    ctx.drawImage(copy, 0, 0);
+    ctx.restore();
   }
 
   /* Reduce y vuelve a ampliar: suave = baja resolución, sin suavizado = píxeles. */
   function resample(canvas, factor, smooth) {
     if (factor <= 1) return;
     const size = canvas.width;
-    const small = makeCanvas(Math.max(8, Math.round(size / factor)), Math.max(8, Math.round(size / factor)));
+    const small = scratch(smooth ? 'lowres' : 'pixel', Math.max(8, Math.round(size / factor)));
     const sctx = small.getContext('2d');
     sctx.imageSmoothingEnabled = true;
     sctx.imageSmoothingQuality = 'medium';
@@ -94,13 +147,12 @@ const Effects = (() => {
   async function fry(canvas, level) {
     if (!level) return;
     const size = canvas.width;
-    const original = makeCanvas(size, size);
+    const original = scratch('fry-alpha', size);
     original.getContext('2d').drawImage(canvas, 0, 0);
 
-    const flat = makeCanvas(size, size);
-    const fctx = flat.getContext('2d');
     // Comprimir una copia más pequeña hace que los artefactos se noten más.
-    flat.width = flat.height = Math.round(size / (1 + level * 0.12));
+    const flat = scratch('fry', Math.round(size / (1 + level * 0.12)));
+    const fctx = flat.getContext('2d');
     fctx.fillStyle = '#fff';
     fctx.fillRect(0, 0, flat.width, flat.height);
     fctx.drawImage(canvas, 0, 0, flat.width, flat.height);
@@ -118,17 +170,17 @@ const Effects = (() => {
   function outline(canvas, width, color) {
     if (!width) return canvas;
     const size = canvas.width;
-    const silhouette = makeCanvas(size, size);
+    const silhouette = scratch('silhouette', size);
     const sctx = silhouette.getContext('2d');
     sctx.drawImage(canvas, 0, 0);
     sctx.globalCompositeOperation = 'source-in';
     sctx.fillStyle = color;
     sctx.fillRect(0, 0, size, size);
 
-    const out = makeCanvas(size, size);
+    const out = scratch('outline', size);
     const octx = out.getContext('2d');
-    for (let i = 0; i < 32; i++) {
-      const angle = (i / 32) * Math.PI * 2;
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2;
       octx.drawImage(silhouette, Math.cos(angle) * width, Math.sin(angle) * width);
     }
     octx.drawImage(canvas, 0, 0);

@@ -2,13 +2,33 @@
 const Renderer = (() => {
   const SIZE = 512;
   const EMOJI_SCALE = 1.4; // líneas formadas solo por emojis
-  const FONT = 'Arimo, Arial, "Liberation Sans", Helvetica, sans-serif';
   const EMOJI_FONT = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
   const EMOJI_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
+
+  const FONTS = {
+    arial: { name: 'Brat', family: 'Arimo, Arial, "Liberation Sans", Helvetica, sans-serif', load: 'Arimo' },
+    impact: { name: 'Meme', family: 'Anton, Impact, "Arial Black", sans-serif', load: 'Anton' },
+    serif: { name: 'Clásica', family: 'Tinos, "Times New Roman", serif', load: 'Tinos' },
+    comic: { name: 'Cómic', family: '"Comic Neue", "Comic Sans MS", cursive', load: 'Comic Neue' },
+    hand: { name: 'A mano', family: 'Caveat, cursive', load: 'Caveat' },
+    mono: { name: 'Máquina', family: '"Courier Prime", "Courier New", monospace', load: 'Courier Prime' },
+  };
 
   const segmenter = window.Intl && Intl.Segmenter ? new Intl.Segmenter('es', { granularity: 'grapheme' }) : null;
   const graphemes = (s) => (segmenter ? Array.from(segmenter.segment(s), (x) => x.segment) : Array.from(s));
   const isEmoji = (g) => EMOJI_RE.test(g) && !/^[©®™]$/.test(g);
+
+  const measureCache = new Map();
+  const textCanvas = Effects.makeCanvas(SIZE);
+  const content = Effects.makeCanvas(SIZE);
+  const output = Effects.makeCanvas(SIZE);
+  let textKey = '';
+
+  /* Hay que llamarlo cuando termina de cargar una fuente. */
+  function clearCache() {
+    measureCache.clear();
+    textKey = '';
+  }
 
   /* Divide una palabra en tramos de texto y de emoji (los emojis no se estrechan). */
   function runs(word) {
@@ -23,10 +43,13 @@ const Renderer = (() => {
   }
 
   const fontFor = (run, px, state) =>
-    run.emoji ? `${px}px ${EMOJI_FONT}` : `${state.bold ? 700 : 400} ${px}px ${FONT}`;
+    run.emoji ? `${px}px ${EMOJI_FONT}` : `${state.bold ? 700 : 400} ${px}px ${(FONTS[state.font] || FONTS.arial).family}`;
 
   /* Ancho de una palabra con letra de 100px. */
   function measureWord(ctx, word, state) {
+    const key = `${state.font}|${state.bold}|${state.condense}|${word}`;
+    let result = measureCache.get(key);
+    if (result) return result;
     const parts = runs(word);
     let width = 0;
     for (const run of parts) {
@@ -34,7 +57,10 @@ const Renderer = (() => {
       run.width = ctx.measureText(run.text).width * (run.emoji ? 1 : state.condense / 100);
       width += run.width;
     }
-    return { parts, width, emojiOnly: parts.every((r) => r.emoji) };
+    result = { parts, width, emojiOnly: parts.every((r) => r.emoji) };
+    if (measureCache.size > 2000) measureCache.clear();
+    measureCache.set(key, result);
+    return result;
   }
 
   /* Reparte las palabras en líneas para un tamaño de letra dado. */
@@ -61,7 +87,7 @@ const Renderer = (() => {
       for (const word of words) {
         const w = word.width * k;
         if (w > maxWidth + 0.5) fits = false;
-        if (current.length && width + space + w > maxWidth) {
+        if (current.length && (state.oneWord || width + space + w > maxWidth)) {
           push(current);
           current = [];
           width = 0;
@@ -77,13 +103,14 @@ const Renderer = (() => {
   /* Busca la letra más grande con la que todo cabe en el cuadrado. */
   function layout(ctx, state) {
     let text = state.text.replace(/\s+$/, '');
-    if (state.lowercase) text = text.toLocaleLowerCase('es');
+    if (state.textCase === 'lower') text = text.toLocaleLowerCase('es');
+    if (state.textCase === 'upper') text = text.toLocaleUpperCase('es');
     if (!text) return null;
     const paragraphs = text.split('\n').map((p) => p.split(/\s+/).filter(Boolean).map((w) => measureWord(ctx, w, state)));
     const max = SIZE - state.margin * 2;
     let low = 4;
     let high = 420;
-    for (let i = 0; i < 14; i++) {
+    while (high - low > 0.5) {
       const mid = (low + high) / 2;
       const result = wrap(paragraphs, mid, max, state);
       if (result.fits && result.height <= max) low = mid;
@@ -108,9 +135,9 @@ const Renderer = (() => {
     if (valign === 'middle') y = margin + (max - result.height) / 2;
     if (valign === 'bottom') y = SIZE - margin - result.height;
 
-    ctx.fillStyle = state.color;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
+    ctx.lineJoin = 'round';
 
     for (const line of result.lines) {
       const px = result.size * line.scale;
@@ -131,6 +158,12 @@ const Renderer = (() => {
           ctx.save();
           ctx.translate(x, middle + (run.emoji ? px * 0.04 : 0));
           if (!run.emoji) ctx.scale(state.condense / 100, 1);
+          if (state.stroke && !run.emoji) {
+            ctx.strokeStyle = state.strokeColor;
+            ctx.lineWidth = (px * state.stroke) / 60;
+            ctx.strokeText(run.text, 0, 0);
+          }
+          ctx.fillStyle = state.color;
           ctx.fillText(run.text, 0, 0);
           ctx.restore();
           x += run.width * k;
@@ -139,6 +172,21 @@ const Renderer = (() => {
       }
       y += line.height;
     }
+  }
+
+  /* El texto solo se vuelve a maquetar si cambia algo que le afecte. */
+  function updateTextLayer(state) {
+    const key = JSON.stringify([state.text, state.textCase, state.font, state.bold, state.condense, state.leading,
+      state.margin, state.scale, state.align, state.valign, state.oneWord, state.color, state.stroke,
+      state.strokeColor, state.mirror]);
+    if (key === textKey) return;
+    textKey = key;
+    const ctx = textCanvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    if (state.mirror) ctx.setTransform(-1, 0, 0, 1, SIZE, 0);
+    drawText(ctx, state);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   /* Medidas de un elemento suelto (emoji o imagen), centradas en su posición. */
@@ -167,35 +215,29 @@ const Renderer = (() => {
     }
   }
 
+  /* Devuelve siempre el mismo lienzo: cópialo antes del siguiente render. */
   async function render(state, items) {
-    let content = Effects.makeCanvas(SIZE, SIZE);
+    updateTextLayer(state);
     const cctx = content.getContext('2d');
-    if (state.mirror) {
-      cctx.save();
-      cctx.translate(SIZE, 0);
-      cctx.scale(-1, 1);
-      drawText(cctx, state);
-      cctx.restore();
-    } else {
-      drawText(cctx, state);
-    }
+    cctx.clearRect(0, 0, SIZE, SIZE);
+    cctx.drawImage(textCanvas, 0, 0);
     drawItems(cctx, items);
-    content = Effects.outline(content, state.outline, '#fff');
+    const layer = Effects.outline(content, state.outline, '#fff');
 
-    const out = Effects.makeCanvas(SIZE, SIZE);
-    const ctx = out.getContext('2d', { willReadFrequently: true });
+    const ctx = output.getContext('2d');
+    ctx.clearRect(0, 0, SIZE, SIZE);
     if (!state.transparent) {
       ctx.fillStyle = state.bg;
       ctx.fillRect(0, 0, SIZE, SIZE);
     }
-    ctx.drawImage(content, 0, 0);
+    ctx.drawImage(layer, 0, 0);
 
-    Effects.resample(out, state.lowres, true);
-    Effects.blur(out, state.blur);
-    Effects.resample(out, state.pixel, false);
-    await Effects.fry(out, state.fry);
-    return out;
+    Effects.resample(output, state.lowres, true);
+    Effects.blur(output, state.blur, !state.transparent);
+    Effects.resample(output, state.pixel, false);
+    await Effects.fry(output, state.fry);
+    return output;
   }
 
-  return { SIZE, render, itemBox, graphemes };
+  return { SIZE, FONTS, render, itemBox, clearCache };
 })();
