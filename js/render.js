@@ -20,9 +20,11 @@ const Renderer = (() => {
 
   const measureCache = new Map();
   const textCanvas = Effects.makeCanvas(SIZE);
+  const moved = Effects.makeCanvas(SIZE);
   const content = Effects.makeCanvas(SIZE);
   const output = Effects.makeCanvas(SIZE);
   let textKey = '';
+  let queue = Promise.resolve();
 
   /* Hay que llamarlo cuando termina de cargar una fuente. */
   function clearCache() {
@@ -126,7 +128,7 @@ const Renderer = (() => {
     return best;
   }
 
-  function drawText(ctx, state) {
+  function drawText(ctx, state, reveal) {
     const result = layout(ctx, state);
     if (!result) return;
     const { margin, align, valign } = state;
@@ -138,6 +140,10 @@ const Renderer = (() => {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.lineJoin = 'round';
+
+    const total = result.lines.reduce((sum, l) => sum + l.words.length, 0);
+    // Las dos últimas "casillas" dejan la frase completa un momento antes de repetir.
+    let left = reveal >= 1 ? total : Math.min(total, Math.floor(reveal * (total + 2)) + 1);
 
     for (const line of result.lines) {
       const px = result.size * line.scale;
@@ -153,6 +159,7 @@ const Renderer = (() => {
 
       const middle = y + line.height / 2;
       for (const word of line.words) {
+        if (left-- <= 0) return;
         for (const run of word.parts) {
           ctx.font = fontFor(run, px, state);
           ctx.save();
@@ -175,17 +182,17 @@ const Renderer = (() => {
   }
 
   /* El texto solo se vuelve a maquetar si cambia algo que le afecte. */
-  function updateTextLayer(state) {
+  function updateTextLayer(state, reveal) {
     const key = JSON.stringify([state.text, state.textCase, state.font, state.bold, state.condense, state.leading,
       state.margin, state.scale, state.align, state.valign, state.oneWord, state.color, state.stroke,
-      state.strokeColor, state.mirror]);
+      state.strokeColor, state.mirror, reveal]);
     if (key === textKey) return;
     textKey = key;
     const ctx = textCanvas.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, SIZE, SIZE);
     if (state.mirror) ctx.setTransform(-1, 0, 0, 1, SIZE, 0);
-    drawText(ctx, state);
+    drawText(ctx, state, reveal);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
@@ -215,14 +222,39 @@ const Renderer = (() => {
     }
   }
 
-  /* Devuelve siempre el mismo lienzo: cópialo antes del siguiente render. */
-  async function render(state, items) {
-    updateTextLayer(state);
+  /* Coloca el contenido según el fotograma de la animación. */
+  function transform(layer, f) {
+    const ctx = moved.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    if (!f.visible) return moved;
+    const offsets = f.wrap ? [0, SIZE] : [0];
+    for (const offset of offsets) {
+      ctx.save();
+      ctx.translate(SIZE / 2 + f.x + offset, SIZE / 2 + f.y);
+      ctx.rotate((f.rot * Math.PI) / 180);
+      ctx.scale(f.sx, f.sy);
+      ctx.drawImage(layer, -SIZE / 2, -SIZE / 2);
+      ctx.restore();
+    }
+    return moved;
+  }
+
+  async function draw(state, items, target, time) {
+    const f = time === null || state.anim === 'none' ? null
+      : Animation.frame(state.anim, time, state.speed, state.intensity);
+    let reveal = 1;
+    if (f) {
+      // Se cuantiza para no volver a maquetar en cada fotograma.
+      reveal = state.anim === 'words' ? Math.floor(f.reveal * 60) / 60 : 1;
+    }
+    updateTextLayer(state, reveal);
     const cctx = content.getContext('2d');
     cctx.clearRect(0, 0, SIZE, SIZE);
     cctx.drawImage(textCanvas, 0, 0);
     drawItems(cctx, items);
-    const layer = Effects.outline(content, state.outline, '#fff');
+    let layer = Effects.outline(content, state.outline, '#fff');
+    if (f) layer = transform(layer, f);
 
     const ctx = output.getContext('2d');
     ctx.clearRect(0, 0, SIZE, SIZE);
@@ -233,10 +265,21 @@ const Renderer = (() => {
     ctx.drawImage(layer, 0, 0);
 
     Effects.resample(output, state.lowres, true);
-    Effects.blur(output, state.blur, !state.transparent);
+    Effects.blur(output, state.blur + (f ? f.blur : 0), !state.transparent);
     Effects.resample(output, state.pixel, false);
     await Effects.fry(output, state.fry);
-    return output;
+
+    const out = target.getContext('2d');
+    out.clearRect(0, 0, SIZE, SIZE);
+    out.drawImage(output, 0, 0);
+  }
+
+  /* Dibuja en target. time = null para el sticker quieto, o 0..1 dentro de la animación.
+     Los render van en cola porque comparten lienzos. */
+  function render(state, items, target, time = null) {
+    const job = queue.then(() => draw(state, items, target, time));
+    queue = job.catch(() => {});
+    return job;
   }
 
   return { SIZE, FONTS, render, itemBox, clearCache };

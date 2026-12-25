@@ -1,7 +1,6 @@
 (() => {
   const STORAGE_KEY = 'stickerbrat.v1';
   const RECENT_KEY = 'stickerbrat.recent';
-  const MAX_BYTES = 100 * 1024; // límite de WhatsApp para stickers estáticos
 
   const DEFAULTS = {
     text: 'pasame la tarea 🥰',
@@ -9,6 +8,7 @@
     blur: 2, lowres: 1.6, pixel: 1, fry: 0,
     font: 'arial', align: 'justify', valign: 'middle', scale: 100, condense: 78, leading: 100, margin: 26,
     textCase: 'normal', oneWord: false, bold: false, mirror: false, stroke: 0, strokeColor: '#000000',
+    anim: 'none', duration: 3, speed: 2, intensity: 5,
   };
 
   // Lo que cambia un estilo; el texto y la maquetación se respetan.
@@ -69,6 +69,7 @@
     }
     if (saved && saved.lowercase === true) out.textCase = 'lower'; // versión anterior
     if (!Renderer.FONTS[out.font]) out.font = 'arial';
+    if (!Animation.LIST[out.anim]) out.anim = 'none';
     return out;
   }
 
@@ -78,33 +79,28 @@
 
   let drawing = false;
   let dirty = false;
-  let lastRender = Promise.resolve();
-  let pngBlob = null; // preparado de antemano para compartir sin esperas
+  let playing = false;
+  let playStart = 0;
   let idleTimer = 0;
-  let version = 0;
 
   function update() {
     dirty = true;
-    version++;
-    pngBlob = null;
     drawOverlay();
     clearTimeout(idleTimer);
     idleTimer = setTimeout(onIdle, 350);
-    if (!drawing) lastRender = loop();
-    return lastRender;
+    syncPlayButton();
+    if (!drawing) loop();
   }
 
-  /* Como mucho un render por fotograma, aunque lleguen muchos cambios. */
+  /* Como mucho un render por fotograma; con la vista previa en marcha no para. */
   async function loop() {
     drawing = true;
     try {
-      while (dirty) {
-        await new Promise(requestAnimationFrame);
+      while (dirty || playing) {
+        const now = await new Promise(requestAnimationFrame);
         dirty = false;
-        const result = await Renderer.render(state, items);
-        const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(result, 0, 0);
+        const time = playing ? (Math.max(0, now - playStart) / 1000 / Exporter.seconds(state)) % 1 : null;
+        await Renderer.render(state, items, canvas, time);
       }
     } finally {
       drawing = false;
@@ -112,14 +108,37 @@
   }
 
   /* Trabajo que no hace falta repetir en cada movimiento. */
-  async function onIdle() {
+  function onIdle() {
     writeJSON(STORAGE_KEY, state);
     record();
-    const current = version;
-    await lastRender;
-    const blob = await toBlob(canvas, 'image/png');
-    if (current === version) pngBlob = blob;
   }
+
+  /* ---------- Vista previa animada y con sonido ---------- */
+
+  const canPlay = () => state.anim !== 'none' || !!Sound.get();
+
+  function syncPlayButton() {
+    $('btnPlay').hidden = !canPlay();
+    $('btnPlay').textContent = playing ? '⏸' : '▶';
+    if (playing && !canPlay()) stopPreview();
+  }
+
+  function startPreview() {
+    playing = true;
+    playStart = performance.now();
+    if (Sound.get()) Sound.play(true);
+    syncPlayButton();
+    if (!drawing) loop();
+  }
+
+  function stopPreview() {
+    playing = false;
+    Sound.stop();
+    $('btnPlay').textContent = '▶';
+    update();
+  }
+
+  $('btnPlay').addEventListener('click', () => (playing ? stopPreview() : startPreview()));
 
   function drawOverlay() {
     const ctx = overlay.getContext('2d');
@@ -194,6 +213,7 @@
     document.querySelector('.panels').scrollTop = 0;
     if (name === 'texto') autoGrow();
     if (name === 'emojis') fillGrid();
+    if (name === 'sonido') SoundUI.drawWave();
     if (name === 'mios') Gallery.render($('gallery'), $('galleryEmpty'), openSaved);
   }
 
@@ -212,6 +232,9 @@
     }
     document.querySelectorAll('[data-segment] button').forEach((b) => {
       b.setAttribute('aria-pressed', state[b.parentElement.dataset.segment] === b.dataset.value);
+    });
+    document.querySelectorAll('#animations button').forEach((b) => {
+      b.setAttribute('aria-pressed', state.anim === b.dataset.anim);
     });
     document.querySelectorAll('#fonts button').forEach((b) => {
       b.setAttribute('aria-pressed', state.font === b.dataset.font);
@@ -281,6 +304,21 @@
       loadFont(id);
       syncFields();
       update();
+    });
+    return button;
+  }));
+
+  $('animations').replaceChildren(...Object.entries(Animation.LIST).map(([id, name]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.anim = id;
+    button.textContent = name;
+    button.addEventListener('click', () => {
+      state.anim = id;
+      syncFields();
+      update();
+      if (id !== 'none') startPreview();
+      else if (playing) stopPreview();
     });
     return button;
   }));
@@ -551,81 +589,16 @@
 
   /* ---------- Guardar y exportar ---------- */
 
-  const toBlob = (source, type, quality) => new Promise((resolve) => source.toBlob(resolve, type, quality));
-
-  /* Devuelve un WebP de menos de 100 KB, o null si el navegador no sabe crearlos. */
-  async function webpBlob() {
-    for (const quality of [1, 0.95, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1]) {
-      const blob = await toBlob(canvas, 'image/webp', quality);
-      if (!blob || blob.type !== 'image/webp') return null;
-      if (blob.size <= MAX_BYTES) return blob;
-    }
-    return null;
-  }
-
-  function download(blob, name) {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = name;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    setStatus(`Descargado ${name} (${Math.ceil(blob.size / 1024)} KB)`);
-  }
-
-  const fileName = (ext) => {
-    const slug = state.text.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase().slice(0, 30).replace(/^-|-$/g, '');
-    return `sticker-${slug || 'brat'}.${ext}`;
-  };
-
-  $('btnPng').addEventListener('click', async () => {
-    await lastRender;
-    download(await toBlob(canvas, 'image/png'), fileName('png'));
-  });
-
-  $('btnWebp').addEventListener('click', async () => {
-    await lastRender;
-    const blob = await webpBlob();
-    if (blob) return download(blob, fileName('webp'));
-    download(await toBlob(canvas, 'image/png'), fileName('png'));
-    setStatus('Sin WebP en este navegador: bajado en PNG.');
-  });
-
-  $('btnShare').addEventListener('click', async () => {
-    let blob = pngBlob;
-    if (!blob) {
-      await lastRender;
-      blob = await toBlob(canvas, 'image/png');
-    }
-    const file = new File([blob], fileName('png'), { type: 'image/png' });
-    if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
-      download(blob, file.name);
-      return;
-    }
-    try {
-      await navigator.share({ files: [file] });
-    } catch (error) {
-      if (error.name !== 'AbortError') download(blob, file.name);
-    }
-  });
-
-  $('btnCopy').addEventListener('click', async () => {
-    try {
-      // La promesa va dentro del ClipboardItem para que Safari acepte la copia.
-      const png = lastRender.then(() => toBlob(canvas, 'image/png'));
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-      setStatus('Copiado al portapapeles.');
-    } catch {
-      setStatus('Tu navegador no deja copiar imágenes; usa PNG.');
-    }
+  $('btnExport').addEventListener('click', () => {
+    if (playing) stopPreview();
+    Exporter.open({ state: { ...state }, items: items.map((i) => ({ ...i })) });
   });
 
   $('btnSave').addEventListener('click', async () => {
-    await lastRender;
-    const ok = Gallery.add(canvas, state, items);
+    const still = document.createElement('canvas');
+    still.width = still.height = Renderer.SIZE;
+    await Renderer.render(state, items, still);
+    const ok = Gallery.add(still, state, items);
     setStatus(ok ? 'Guardado en "Míos" ⭐' : 'No queda sitio: borra algún guardado.');
     if (!document.querySelector('[data-panel="mios"]').hidden) openTab('mios');
   });
@@ -656,6 +629,19 @@
   });
 
   /* ---------- Inicio ---------- */
+
+  Sound.onChange(() => {
+    if (playing) startPreview();
+    else syncPlayButton();
+  });
+  SoundUI.init({
+    useText: (text) => {
+      setText(text);
+      setStatus('Texto puesto en el sticker.');
+    },
+  });
+  Exporter.init();
+  Tutorial.init();
 
   $('year').textContent = new Date().getFullYear();
   fitViewport();

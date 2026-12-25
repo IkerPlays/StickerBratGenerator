@@ -18,8 +18,10 @@
   <div class="app" id="app">
     <header>
       <button type="button" class="icon" id="btnUndo" aria-label="Deshacer" title="Deshacer" disabled>↶</button>
-      <h1>sticker brat</h1>
       <button type="button" class="icon" id="btnRedo" aria-label="Rehacer" title="Rehacer" disabled>↷</button>
+      <h1>sticker brat</h1>
+      <span class="spacer"></span>
+      <button type="button" class="icon" id="btnHelp" aria-label="Tutorial" title="Tutorial">?</button>
     </header>
 
     <section class="preview">
@@ -28,10 +30,8 @@
         <canvas id="overlay" width="512" height="512"></canvas>
       </div>
       <div class="actions">
-        <button type="button" class="primary" id="btnShare">Compartir</button>
-        <button type="button" class="primary" id="btnWebp">WebP</button>
-        <button type="button" id="btnPng">PNG</button>
-        <button type="button" id="btnCopy">Copiar</button>
+        <button type="button" id="btnPlay" aria-label="Reproducir vista previa" hidden>▶</button>
+        <button type="button" class="primary" id="btnExport">Exportar</button>
         <button type="button" id="btnSave" aria-label="Guardar en mis stickers" title="Guardar en mis stickers">⭐</button>
       </div>
       <p class="status" id="status" role="status"></p>
@@ -43,6 +43,8 @@
         <button type="button" role="tab" data-tab="emojis" aria-selected="false">Emojis</button>
         <button type="button" role="tab" data-tab="estilo" aria-selected="false">Estilo</button>
         <button type="button" role="tab" data-tab="letra" aria-selected="false">Letra</button>
+        <button type="button" role="tab" data-tab="animar" aria-selected="false">Animar</button>
+        <button type="button" role="tab" data-tab="sonido" aria-selected="false">Sonido</button>
         <button type="button" role="tab" data-tab="mios" aria-selected="false">Míos</button>
       </nav>
 
@@ -122,15 +124,72 @@
           </div>
         </div>
 
+        <div class="panel" data-panel="animar" hidden>
+          <div class="presets" id="animations"></div>
+          <label>Duración (s) <output></output><input type="range" data-key="duration" min="1" max="5" step="0.5"></label>
+          <label>Repeticiones <output></output><input type="range" data-key="speed" min="1" max="6" step="1"></label>
+          <label>Intensidad <output></output><input type="range" data-key="intensity" min="1" max="10" step="1"></label>
+          <p class="hint">Si hay sonido, la animación dura lo mismo que el sonido.</p>
+        </div>
+
+        <div class="panel" data-panel="sonido" hidden>
+          <div class="row">
+            <button type="button" id="btnRecord">🎙️ Grabar</button>
+            <label class="button">📁 Mi archivo<input type="file" id="soundInput" accept="audio/*,video/*" class="sr-only"></label>
+          </div>
+          <p class="status-line" id="soundNote" role="status"></p>
+
+          <div class="clip" id="clip" hidden>
+            <b id="clipName"></b>
+            <canvas id="wave" height="96"></canvas>
+            <label>Empieza en <output id="startOut"></output><input type="range" id="clipStart" min="0" step="0.1"></label>
+            <label>Dura <output id="lengthOut"></output><input type="range" id="clipLength" min="0.1" step="0.1"></label>
+            <div class="row">
+              <button type="button" id="btnListen">▶ Escuchar</button>
+              <button type="button" id="btnStopSound">⏹</button>
+              <button type="button" id="btnRemoveSound" class="danger">Quitar</button>
+            </div>
+            <div class="row">
+              <button type="button" id="btnTranscribe">📝 Pasar a texto</button>
+              <select id="language" aria-label="Idioma del audio">
+                <option value="spanish">Español</option>
+                <option value="english">Inglés</option>
+              </select>
+            </div>
+            <div id="transcript" hidden>
+              <textarea id="transcriptText" rows="2" aria-label="Texto reconocido"></textarea>
+              <div class="row"><button type="button" id="btnUseText" class="primary">Ponerlo en el sticker</button></div>
+            </div>
+            <p class="hint" id="clipCredit"></p>
+          </div>
+
+          <h2>Sonidos incluidos</h2>
+          <div class="presets" id="synths"></div>
+
+          <h2>Buscar sonidos libres</h2>
+          <form id="searchForm">
+            <div class="row">
+              <select id="provider" aria-label="Librería">
+                <option value="openverse">Openverse (sin clave)</option>
+                <option value="freesound">Freesound (con API key)</option>
+              </select>
+            </div>
+            <div class="row" id="keyRow" hidden>
+              <input type="password" id="apiKey" placeholder="Tu API key de Freesound" autocomplete="off" aria-label="API key de Freesound">
+              <a href="https://freesound.org/apiv2/apply" target="_blank" rel="noopener">Conseguir clave gratis</a>
+            </div>
+            <div class="row search">
+              <input type="search" id="query" placeholder="meow, applause, bruh…" aria-label="Buscar">
+              <button type="submit">Buscar</button>
+            </div>
+          </form>
+          <ul class="results" id="results"></ul>
+          <p class="hint">Las licencias CC BY piden nombrar al autor si publicas el sonido.</p>
+        </div>
+
         <div class="panel" data-panel="mios" hidden>
           <div class="gallery" id="gallery"></div>
           <p class="hint" id="galleryEmpty">Pulsa ⭐ para guardar aquí tus stickers.</p>
-          <h2>Cómo meterlo en WhatsApp</h2>
-          <ol>
-            <li>Descarga el sticker (WebP o PNG).</li>
-            <li>En un chat, abre los stickers y toca <b>Crear</b>.</li>
-            <li>Elige la imagen en tu galería y envíala.</li>
-          </ol>
           <div class="row">
             <button type="button" id="btnReset">Empezar de cero</button>
           </div>
@@ -140,8 +199,46 @@
     </section>
   </div>
 
+  <dialog id="exportDialog">
+    <div class="dialog-head"><h2>Exportar</h2><button type="button" id="btnCloseExport" aria-label="Cerrar">✕</button></div>
+    <div class="presets" id="formats">
+      <button type="button" data-format="png">PNG</button>
+      <button type="button" data-format="webp">WebP</button>
+      <button type="button" data-format="gif">GIF animado</button>
+      <button type="button" data-format="video">Vídeo (MP4)</button>
+    </div>
+    <p class="hint" id="exportNote" role="status"></p>
+    <div id="result" hidden>
+      <div id="resultView"></div>
+      <div class="row">
+        <button type="button" class="primary" id="btnShare">Compartir</button>
+        <button type="button" class="primary" id="btnDownload">Descargar</button>
+        <button type="button" id="btnCopy">Copiar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="tutorial">
+    <img id="stepImage" src="img/tutorial/1-escribe.png" alt="">
+    <h2 id="stepTitle"></h2>
+    <p id="stepText"></p>
+    <div class="row">
+      <button type="button" id="btnSkip">Cerrar</button>
+      <span class="spacer"></span>
+      <button type="button" id="btnPrev">Atrás</button>
+      <button type="button" id="btnNext" class="primary">Siguiente</button>
+    </div>
+  </dialog>
+
   <script src="js/effects.js"></script>
+  <script src="js/animation.js"></script>
   <script src="js/render.js"></script>
+  <script src="js/sound.js"></script>
+  <script src="js/library.js"></script>
+  <script src="js/transcribe.js"></script>
+  <script src="js/soundui.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/tutorial.js"></script>
   <script src="js/gallery.js"></script>
   <script src="js/app.js"></script>
 </body>
